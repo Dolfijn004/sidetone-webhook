@@ -49,10 +49,12 @@ The **Test** button in the extension's detail view sends a test request to the
 global URL with the global method, template and extra header. It sends the
 fixed test signal (`type: "sound.play"`, `soundId: "test"`, `name: "Test"`,
 `tags: []`, `volume: 0.8`, `source: "ui"`, a new `timestamp`). The host passes
-`choice: null` as the handler context, not as part of the signal body. A
-per-sound URL override is not used by the Test button because a test has no
-sound choice. The extension only treats a signal as this Test signal when the
-whole test shape matches; a real sound keeps its normal per-sound rule.
+`{ choice: null, test: true }` as the handler context, not as part of the
+signal body. A per-sound URL override is not used by the Test button because a
+test has no sound choice. The extension only treats a signal as Test when
+`context.test === true` and the whole test shape matches. A real library sound
+has `context.test === false`, even when its id and name look like the test
+payload, and keeps its normal per-sound rule.
 
 ## Per-sound choices
 
@@ -226,6 +228,9 @@ template as described in [Adding a template](#adding-a-template).
   error in the extension status (or Test result). The extension keeps running
   and is not crashed.
 - HTTP status codes 200-299 are accepted, including `204 No Content`.
+- Redirects are not followed. A 3xx response is an error, so the extra header
+  (for example a secret token) and the body never go to another origin or to
+  plain HTTP.
 - Log lines and error messages show only the URL origin (scheme, host and
   port), never the path, query, fragment or login details. A success log looks
   like `[sidetone-webhook] POST https://host -> 200`. This keeps path tokens such

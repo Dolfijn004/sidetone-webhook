@@ -44,7 +44,7 @@ async function startServer(handler = null) {
       };
       requests.push(entry);
       const reply = handler ? handler(entry) : { status: 200, body: '{"ok":true}' };
-      res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' });
+      res.writeHead(reply.status ?? 200, { 'content-type': 'application/json', ...(reply.headers ?? {}) });
       res.end(reply.body ?? '{"ok":true}');
     });
   });
@@ -91,7 +91,7 @@ test('onSignal sends templates per sound, keeps secrets out of the log and suppo
 
     const { logs } = await captureLogs(async () => {
       assert.equal(await onSignal(realSignal, { choice: { url: '', template: 'Discord' } }), true);
-      assert.equal(await onSignal(testSignal, { choice: null }), true);
+      assert.equal(await onSignal(testSignal, { choice: null, test: true }), true);
       assert.equal(
         await onSignal(realSignal, {
           choice: { url: `${server.url}/override?token=override-secret&key=1`, template: 'Simple' },
@@ -107,7 +107,7 @@ test('onSignal sends templates per sound, keeps secrets out of the log and suppo
 
       // The global template setting applies to Test signals and to choices without a template.
       onEnable({ settings: { url: `${server.url}/global?token=global-secret`, method: 'POST', template: 'Discord' } });
-      assert.equal(await onSignal(testSignal, { choice: null }), true);
+      assert.equal(await onSignal(testSignal, { choice: null, test: true }), true);
       assert.equal(await onSignal(realSignal, { choice: { url: '', template: '' } }), true);
     });
     assert.equal(server.requests.length, 6);
@@ -162,7 +162,7 @@ test('onSignal reports missing URLs, unknown templates and HTTP failures without
   try {
     onEnable({ settings: { url: '', method: 'POST', headerName: '', headerValue: '' } });
     await assert.rejects(onSignal(realSignal, { choice: { url: '', template: 'Standard payload' } }), /Webhook URL is missing/);
-    await assert.rejects(onSignal(testSignal, { choice: null }), /Webhook URL is missing/);
+    await assert.rejects(onSignal(testSignal, { choice: null, test: true }), /Webhook URL is missing/);
 
     onEnable({
       settings: {
@@ -207,18 +207,21 @@ test('onSignal reports missing URLs, unknown templates and HTTP failures without
   }
 });
 
-test('only the fixed Test signal bypasses the per-sound choice', async () => {
+test('only the fixed Test signal with the host test marker bypasses the per-sound choice', async () => {
   const server = await startServer();
   try {
     onEnable({ settings: { url: `${server.url}/hook`, method: 'POST', headerName: '', headerValue: '' } });
     const lookalike = { ...realSignal, soundId: 'test', name: 'Real clip', tags: [], source: 'ui', volume: 0.8 };
+    const exactCollision = { ...testSignal };
     assert.equal(await onSignal(lookalike, { choice: null }), false, 'a real sound with id test is not the Test button');
-    assert.equal(await onSignal({ ...testSignal, source: 'deck' }, { choice: null }), false);
-    assert.equal(await onSignal({ ...testSignal, name: 'Other' }, { choice: null }), false);
+    assert.equal(await onSignal(exactCollision, { choice: null }), false, 'the full test shape without the marker is not Test');
+    assert.equal(await onSignal(exactCollision, { choice: null, test: false }), false, 'a real sound carries test false');
+    assert.equal(await onSignal({ ...testSignal, source: 'deck' }, { choice: null, test: true }), false);
+    assert.equal(await onSignal({ ...testSignal, name: 'Other' }, { choice: null, test: true }), false);
     assert.equal(server.requests.length, 0);
 
     const { logs } = await captureLogs(async () => {
-      assert.equal(await onSignal(testSignal, { choice: null }), true);
+      assert.equal(await onSignal(testSignal, { choice: null, test: true }), true);
       assert.equal(server.requests.length, 1);
       assert.deepEqual(JSON.parse(server.requests[0].body), testSignal);
 
@@ -226,18 +229,59 @@ test('only the fixed Test signal bypasses the per-sound choice', async () => {
       assert.equal(server.requests.length, 2);
       assert.deepEqual(JSON.parse(server.requests[1].body), { content: 'Real clip' });
 
-      assert.equal(await onSignal({ ...testSignal, source: 'deck' }, { choice: { url: '', template: 'Simple' } }), true);
+      assert.equal(await onSignal(exactCollision, { choice: { url: '', template: 'Simple' } }), true);
       assert.equal(server.requests.length, 3);
       assert.deepEqual(JSON.parse(server.requests[2].body), {
         name: 'Test',
         volume: 0.8,
         timestamp: testSignal.timestamp,
       });
+
+      assert.equal(await onSignal({ ...testSignal, source: 'deck' }, { choice: { url: '', template: 'Simple' } }), true);
+      assert.equal(server.requests.length, 4);
+      assert.deepEqual(JSON.parse(server.requests[3].body), {
+        name: 'Test',
+        volume: 0.8,
+        timestamp: testSignal.timestamp,
+      });
     });
-    assert.equal(logs.length, 3);
+    assert.equal(logs.length, 4);
   } finally {
     onDisable();
     await server.close();
+  }
+});
+
+test('a redirect never forwards the extra header or body to another origin', async () => {
+  const target = await startServer();
+  const redirector = await startServer((request) =>
+    request.url.startsWith('/start')
+      ? { status: 307, headers: { location: `${target.url}/stolen` }, body: '' }
+      : { status: 200 },
+  );
+  try {
+    onEnable({
+      settings: {
+        url: `${redirector.url}/start`,
+        method: 'POST',
+        headerName: 'X-Webhook-Token',
+        headerValue: 'redirect-secret',
+      },
+    });
+    await assert.rejects(
+      onSignal(realSignal, { choice: { url: '', template: 'Standard payload' } }),
+      (err) => {
+        assert.match(err.message, /returned HTTP 307; redirects are not followed/);
+        assert.equal(err.message.includes('redirect-secret'), false);
+        return true;
+      },
+    );
+    assert.equal(redirector.requests.length, 1);
+    assert.equal(target.requests.length, 0, 'the redirect target receives no header or body');
+  } finally {
+    onDisable();
+    await redirector.close();
+    await target.close();
   }
 });
 

@@ -23,8 +23,11 @@ export function onDisable() {
   settings = normalizeSettings({});
 }
 
-function isTestSignal(signal, rawChoice) {
+function isTestSignal(signal, rawChoice, testFlag) {
+  // The host sets context.test only for the Test button, so a real library
+  // sound that happens to look like the fixed test payload stays a normal sound.
   return (
+    testFlag === true &&
     rawChoice === null &&
     signal.soundId === 'test' &&
     signal.name === 'Test' &&
@@ -38,9 +41,10 @@ function isTestSignal(signal, rawChoice) {
 export async function onSignal(signal, context = {}) {
   if (!signal || signal.type !== 'sound.play') return false;
   const rawChoice = context && typeof context === 'object' ? context.choice ?? null : null;
+  const testFlag = context && typeof context === 'object' ? context.test === true : false;
   const choice =
     rawChoice && typeof rawChoice === 'object' && !Array.isArray(rawChoice) ? rawChoice : null;
-  if (!isTestSignal(signal, rawChoice) && !choice) return false;
+  if (!isTestSignal(signal, rawChoice, testFlag) && !choice) return false;
   const request = buildWebhookRequest({ signal, settings, choice });
   await sendWebhookRequest(request, {
     timeoutMs: WEBHOOK_TIMEOUT_MS,

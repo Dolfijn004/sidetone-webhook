@@ -230,6 +230,7 @@ test('sendWebhookRequest sends once, accepts 2xx and logs only a sanitized URL',
   assert.equal(calls[0].init.headers, request.headers);
   assert.equal(calls[0].init.body, request.body);
   assert.equal(calls[0].init.signal instanceof AbortSignal, true);
+  assert.equal(calls[0].init.redirect, 'manual', 'fetch must not follow redirects on its own');
   assert.equal(logs.length, 1);
   assert.equal(logs[0], '[sidetone-webhook] POST https://example.test -> 204');
   assert.equal(logs[0].includes('global-secret'), false);
@@ -291,6 +292,32 @@ test('sendWebhookRequest rejects HTTP errors and network errors once without lea
     return true;
   });
   assert.equal(calls, 1, 'a network error is not retried');
+});
+
+test('sendWebhookRequest refuses redirects instead of forwarding headers and body', async () => {
+  const request = buildWebhookRequest({
+    signal,
+    settings: { ...settings, headerName: 'X-Webhook-Token', headerValue: 'redirect-secret' },
+    choice: null,
+  });
+  const calls = [];
+  const redirectFetch = async (url, init) => {
+    calls.push({ url, init });
+    return {
+      status: 307,
+      headers: new Headers({ location: 'http://127.0.0.1:9999/stolen' }),
+      body: { cancel: async () => undefined },
+    };
+  };
+  await assert.rejects(sendWebhookRequest(request, { fetchImpl: redirectFetch }), (err) => {
+    assert.match(err.message, /returned HTTP 307; redirects are not followed/);
+    assert.equal(err.message.includes('redirect-secret'), false);
+    assert.equal(err.message.includes('global-secret'), false);
+    assert.equal(err.message.includes('/hook'), false);
+    return true;
+  });
+  assert.equal(calls.length, 1, 'fetch is called once with the original URL only');
+  assert.equal(calls[0].init.redirect, 'manual');
 });
 
 test('sendWebhookRequest stops after the timeout with a clear sanitized error', async () => {
