@@ -1,12 +1,17 @@
 // Sidetone webhook extension. A real sound is sent only when the sound has a
 // per-sound choice. The Test button sends a test request with the global
-// settings and the full test payload.
-import {
-  WEBHOOK_TIMEOUT_MS,
-  buildWebhookRequest,
-  normalizeSettings,
-  sendWebhookRequest,
-} from './lib/request.mjs';
+// settings. The request body comes from the chosen template (see
+// lib/templates.mjs); the global template covers Test and old choices without
+// a template.
+// The host imports this entry with a cache-busting query when an extension
+// restarts. Pass that tag on to the helper modules, so an in-place update also
+// loads the new request and template files instead of modules cached for the
+// previous version.
+const cacheTag = new URL(import.meta.url).searchParams.get('sidetone');
+const moduleQuery = cacheTag ? `?sidetone=${encodeURIComponent(cacheTag)}` : '';
+const { WEBHOOK_TIMEOUT_MS, buildWebhookRequest, normalizeSettings, sendWebhookRequest } = await import(
+  `./lib/request.mjs${moduleQuery}`
+);
 
 let settings = normalizeSettings({});
 

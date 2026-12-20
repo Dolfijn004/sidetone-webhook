@@ -1,7 +1,7 @@
 {
   "id": "sidetone-webhook",
   "name": "Webhook",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Sends an HTTP request when a sound plays.",
   "icon": "icon.png",
   "entry": "main.mjs",
@@ -30,6 +30,23 @@
         "enum": ["POST", "GET"],
         "default": "POST"
       },
+      "template": {
+        "type": "string",
+        "title": "Template",
+        "description": "Template for the Test button and for saved sounds without a template. GET sends no body. A per-sound choice overrides this.",
+        "enum": ["Standard payload", "Discord", "Simple"],
+        "enumLabels": [
+          "Standard (name, tags, volume, time)",
+          "Discord (message with sound name)",
+          "Simple (name, volume, time)"
+        ],
+        "enumDescriptions": [
+          "Example body: {\"type\":\"sound.play\",\"soundId\":\"<id>\",\"name\":\"<sound name>\",\"tags\":[\"<tag>\"],\"volume\":0.8,\"source\":\"deck\",\"timestamp\":1766172000000}",
+          "Example body: {\"content\":\"<sound name>\"}",
+          "Example body: {\"name\":\"<sound name>\",\"volume\":0.8,\"timestamp\":1766172000000}"
+        ],
+        "default": "Standard payload"
+      },
       "headerName": {
         "type": "string",
         "title": "Extra header name",
@@ -57,12 +74,22 @@
         "default": "",
         "maxLength": 2000
       },
-      "body": {
+      "template": {
         "type": "string",
-        "title": "JSON body template",
-        "description": "Optional single-line JSON for POST. Use {{name}}, {{tags}}, {{volume}}, {{timestamp}} or {{choice.field}}. Leave empty for the full sound.play payload.",
-        "default": "",
-        "maxLength": 4000
+        "title": "Template",
+        "description": "Template for this sound. Overrides the global Template setting.",
+        "enum": ["Standard payload", "Discord", "Simple"],
+        "enumLabels": [
+          "Standard (name, tags, volume, time)",
+          "Discord (message with sound name)",
+          "Simple (name, volume, time)"
+        ],
+        "enumDescriptions": [
+          "Example body: {\"type\":\"sound.play\",\"soundId\":\"<id>\",\"name\":\"<sound name>\",\"tags\":[\"<tag>\"],\"volume\":0.8,\"source\":\"deck\",\"timestamp\":1766172000000}",
+          "Example body: {\"content\":\"<sound name>\"}",
+          "Example body: {\"name\":\"<sound name>\",\"volume\":0.8,\"timestamp\":1766172000000}"
+        ],
+        "default": "Standard payload"
       }
     },
     "additionalProperties": false

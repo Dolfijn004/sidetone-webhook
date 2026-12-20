@@ -4,7 +4,6 @@ import {
   WEBHOOK_TIMEOUT_MS,
   buildWebhookRequest,
   normalizeSettings,
-  renderBodyTemplate,
   sanitizeUrl,
   sendWebhookRequest,
 } from '../lib/request.mjs';
@@ -22,12 +21,13 @@ const signal = {
 const settings = {
   url: 'https://example.test/hook?token=global-secret',
   method: 'POST',
+  template: 'Standard payload',
   headerName: 'Authorization',
   headerValue: 'Bearer header-secret',
 };
 
-test('buildWebhookRequest makes a POST with the full payload and headers by default', () => {
-  const request = buildWebhookRequest({ signal, settings, choice: { url: '', body: '' } });
+test('buildWebhookRequest makes a POST with the Standard payload and headers by default', () => {
+  const request = buildWebhookRequest({ signal, settings, choice: { url: '', template: '' } });
   assert.equal(request.url, 'https://example.test/hook?token=global-secret');
   assert.equal(request.method, 'POST');
   assert.deepEqual(request.headers, {
@@ -38,19 +38,65 @@ test('buildWebhookRequest makes a POST with the full payload and headers by defa
 
   const withoutHeader = buildWebhookRequest({
     signal,
-    settings: { ...settings, headerName: '', headerValue: '' },
+    settings: { ...settings, template: '', headerName: '', headerValue: '' },
     choice: null,
   });
   assert.deepEqual(withoutHeader.headers, { 'content-type': 'application/json' });
   assert.deepEqual(JSON.parse(withoutHeader.body), signal);
   assert.equal(withoutHeader.url, 'https://example.test/hook?token=global-secret');
+
+  const legacyChoice = buildWebhookRequest({
+    signal,
+    settings,
+    choice: { url: '', body: '{"legacy":true}' },
+  });
+  assert.deepEqual(JSON.parse(legacyChoice.body), signal, 'an old 0.1.0 body choice falls back to Standard payload');
+});
+
+test('buildWebhookRequest sends the chosen template body for per-sound choices and the global setting', () => {
+  const discord = buildWebhookRequest({ signal, settings, choice: { url: '', template: 'Discord' } });
+  assert.deepEqual(JSON.parse(discord.body), { content: 'Flashbang' });
+  assert.equal(discord.body, '{"content":"Flashbang"}');
+
+  const simple = buildWebhookRequest({ signal, settings, choice: { url: '', template: 'Simple' } });
+  assert.deepEqual(JSON.parse(simple.body), { name: 'Flashbang', volume: 0.8, timestamp: 1766172000000 });
+  assert.deepEqual(Object.keys(JSON.parse(simple.body)), ['name', 'volume', 'timestamp']);
+
+  const globalDiscord = buildWebhookRequest({
+    signal,
+    settings: { ...settings, template: 'Discord' },
+    choice: null,
+  });
+  assert.deepEqual(JSON.parse(globalDiscord.body), { content: 'Flashbang' });
+
+  const globalDiscordWithEmptyChoice = buildWebhookRequest({
+    signal,
+    settings: { ...settings, template: 'Discord' },
+    choice: { url: '', template: '' },
+  });
+  assert.deepEqual(JSON.parse(globalDiscordWithEmptyChoice.body), { content: 'Flashbang' });
+
+  const perSoundWins = buildWebhookRequest({
+    signal,
+    settings: { ...settings, template: 'Discord' },
+    choice: { url: '', template: 'Simple' },
+  });
+  assert.deepEqual(JSON.parse(perSoundWins.body), { name: 'Flashbang', volume: 0.8, timestamp: 1766172000000 });
+
+  const trickySignal = { ...signal, name: 'Say "hi"\\now\nline' };
+  const trickyDiscord = buildWebhookRequest({
+    signal: trickySignal,
+    settings,
+    choice: { url: '', template: 'Discord' },
+  });
+  assert.deepEqual(JSON.parse(trickyDiscord.body), { content: trickySignal.name });
 });
 
 test('buildWebhookRequest supports GET, per-sound URL overrides and custom content type', () => {
   const getRequest = buildWebhookRequest({
     signal,
     settings: { url: 'http://127.0.0.1:8123/api/webhook/sound', method: 'GET', headerName: 'X-Key', headerValue: 'abc' },
-    choice: { url: '', body: '' },
+    choice: { url: '', template: 'Discord' },
   });
   assert.equal(getRequest.method, 'GET');
   assert.equal(getRequest.body, undefined);
@@ -60,14 +106,15 @@ test('buildWebhookRequest supports GET, per-sound URL overrides and custom conte
   const override = buildWebhookRequest({
     signal,
     settings,
-    choice: { url: '  http://127.0.0.1:9999/other?x=1  ', body: '' },
+    choice: { url: '  http://127.0.0.1:9999/other?x=1  ', template: 'Discord' },
   });
   assert.equal(override.url, 'http://127.0.0.1:9999/other?x=1');
+  assert.deepEqual(JSON.parse(override.body), { content: 'Flashbang' });
 
   const blankOverride = buildWebhookRequest({
     signal,
     settings,
-    choice: { url: '   ', body: '' },
+    choice: { url: '   ', template: 'Discord' },
   });
   assert.equal(blankOverride.url, settings.url);
 
@@ -82,12 +129,24 @@ test('buildWebhookRequest supports GET, per-sound URL overrides and custom conte
   assert.deepEqual(normalizeSettings({ url: '  https://x.test  ', method: 'PUT', headerName: ' A ', headerValue: ' B ' }), {
     url: 'https://x.test',
     method: 'POST',
+    template: 'Standard payload',
     headerName: 'A',
     headerValue: 'B',
   });
+  assert.deepEqual(
+    normalizeSettings({ url: 'https://x.test', method: 'GET', template: ' Discord ' }),
+    {
+      url: 'https://x.test',
+      method: 'GET',
+      template: 'Discord',
+      headerName: '',
+      headerValue: '',
+    },
+  );
+  assert.equal(normalizeSettings({ template: 'Not a template' }).template, 'Standard payload');
 });
 
-test('buildWebhookRequest reports clear URL and header errors', () => {
+test('buildWebhookRequest reports clear URL, header and template errors', () => {
   const base = { signal, choice: null };
   assert.throws(
     () => buildWebhookRequest({ ...base, settings: { url: '', method: 'POST', headerName: '', headerValue: '' } }),
@@ -117,64 +176,20 @@ test('buildWebhookRequest reports clear URL and header errors', () => {
     () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: 'X-Key', headerValue: 'bad\nvalue' } }),
     /extra header name or value is not valid/,
   );
-});
 
-test('body templates replace the payload and escape values in and out of JSON strings', () => {
-  const trickySignal = {
-    ...signal,
-    name: 'Say "hi"\\now\nline',
-    tags: ['a"b', 'c'],
-  };
-  const choice = {
-    url: '',
-    note: 'Line "two"\nend',
-    meta: { label: 'Nested' },
-    body:
-      '{"name":"{{name}}","tags":{{tags}},"volume":{{volume}},"volText":"{{volume}}","timestamp":{{timestamp}},"note":"{{choice.note}}","nested":"{{choice.meta.label}}","raw":{{name}},"tagsText":"{{tags}}"}',
-  };
-  const request = buildWebhookRequest({ signal: trickySignal, settings, choice });
-  const parsed = JSON.parse(request.body);
-  assert.equal(parsed.name, trickySignal.name);
-  assert.deepEqual(parsed.tags, trickySignal.tags);
-  assert.equal(parsed.volume, 0.8);
-  assert.equal(parsed.volText, '0.8');
-  assert.equal(parsed.timestamp, 1766172000000);
-  assert.equal(parsed.note, choice.note);
-  assert.equal(parsed.nested, 'Nested');
-  assert.equal(parsed.raw, trickySignal.name);
-  assert.equal(parsed.tagsText, JSON.stringify(trickySignal.tags));
-  assert.equal(request.body.includes('{{'), false, 'no placeholder is left behind');
-
-  const defaultBody = buildWebhookRequest({ signal, settings, choice: { url: '', body: '   ' } });
-  assert.deepEqual(JSON.parse(defaultBody.body), signal);
-
-  const getWithTemplate = buildWebhookRequest({
-    signal,
-    settings: { ...settings, method: 'GET' },
-    choice: { url: '', body: '{"name":"{{name}}"}' },
-  });
-  assert.equal(getWithTemplate.body, undefined);
-});
-
-test('invalid templates and unknown placeholders give clear errors', () => {
-  const build = (body) => buildWebhookRequest({ signal, settings, choice: { url: '', body } });
-  assert.throws(() => build('not json'), /JSON body template is not valid JSON/);
-  assert.throws(() => build('{"name": }'), /JSON body template is not valid JSON/);
-  assert.throws(() => build('{"name":"{{name}}"'), /JSON body template is not valid JSON/);
-  assert.throws(() => build('{"name":"{{missing}}"}'), /unknown placeholder \{\{missing\}\}/);
-  assert.throws(() => build('{"name":"{{choice.note}}"}'), /choice has no field "note"/);
-  assert.throws(() => build('{"name":"{{name}"}'), /unclosed placeholder/);
-  assert.throws(() => build('{"name":"{{}}"}'), /empty placeholder/);
-  assert.throws(() => renderBodyTemplate('{"choice":{{choice}}}', signal, null), /has no choice/);
+  assert.throws(
+    () => buildWebhookRequest({ signal, settings, choice: { url: '', template: 'Custom' } }),
+    /Unknown webhook template "Custom"\. Choose one of: Standard payload, Discord, Simple\./,
+  );
   assert.throws(
     () =>
       buildWebhookRequest({
         signal,
         settings: { ...settings, method: 'GET' },
-        choice: { url: '', body: '{invalid' },
+        choice: { url: '', template: 'Custom' },
       }),
-    /JSON body template is not valid JSON/,
-    'GET still checks a stored template',
+    /Unknown webhook template "Custom"/,
+    'GET still reports an unknown stored template',
   );
 });
 
@@ -244,7 +259,7 @@ test('sendWebhookRequest rejects HTTP errors and network errors once without lea
   const discordRequest = buildWebhookRequest({
     signal,
     settings: { ...settings, url: 'https://discord.com/api/webhooks/123/very-secret-token?wait=true' },
-    choice: null,
+    choice: { url: '', template: 'Discord' },
   });
   await assert.rejects(
     sendWebhookRequest(discordRequest, {

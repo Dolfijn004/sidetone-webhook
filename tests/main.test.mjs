@@ -3,6 +3,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
 import { onDisable, onEnable, onSignal } from '../main.mjs';
+import {
+  DEFAULT_TEMPLATE_NAME,
+  TEMPLATE_DESCRIPTIONS,
+  TEMPLATE_LABELS,
+  TEMPLATE_NAMES,
+} from '../lib/templates.mjs';
 
 const realSignal = {
   type: 'sound.play',
@@ -67,7 +73,7 @@ async function captureLogs(fn) {
   }
 }
 
-test('onSignal sends real choices and test signals and keeps secrets out of the log', async () => {
+test('onSignal sends templates per sound, keeps secrets out of the log and supports old choices', async () => {
   const server = await startServer();
   try {
     onEnable({
@@ -84,60 +90,62 @@ test('onSignal sends real choices and test signals and keeps secrets out of the 
     assert.equal(server.requests.length, 0);
 
     const { logs } = await captureLogs(async () => {
-      assert.equal(
-        await onSignal(realSignal, {
-          choice: { url: '', body: '{"name":"{{name}}","note":"{{choice.note}}"}', note: 'Loud' },
-        }),
-        true,
-      );
+      assert.equal(await onSignal(realSignal, { choice: { url: '', template: 'Discord' } }), true);
       assert.equal(await onSignal(testSignal, { choice: null }), true);
       assert.equal(
         await onSignal(realSignal, {
-          choice: { url: `${server.url}/override?token=override-secret&key=1`, body: '' },
+          choice: { url: `${server.url}/override?token=override-secret&key=1`, template: 'Simple' },
         }),
         true,
       );
-    });
-    assert.equal(server.requests.length, 3);
+      assert.equal(
+        await onSignal(realSignal, {
+          choice: { url: '', body: '{"legacy":"from 0.1.0"}' },
+        }),
+        true,
+      );
 
-    const [perSound, testRequest, override] = server.requests;
+      // The global template setting applies to Test signals and to choices without a template.
+      onEnable({ settings: { url: `${server.url}/global?token=global-secret`, method: 'POST', template: 'Discord' } });
+      assert.equal(await onSignal(testSignal, { choice: null }), true);
+      assert.equal(await onSignal(realSignal, { choice: { url: '', template: '' } }), true);
+    });
+    assert.equal(server.requests.length, 6);
+
+    const [perSound, testRequest, override, legacy, globalTest, globalFallback] = server.requests;
     assert.equal(perSound.method, 'POST');
     assert.equal(perSound.url, '/global?token=global-secret');
     assert.equal(perSound.headers['content-type'], 'application/json');
     assert.equal(perSound.headers.authorization, 'Bearer header-secret');
-    assert.deepEqual(JSON.parse(perSound.body), { name: 'Flashbang', note: 'Loud' });
+    assert.deepEqual(JSON.parse(perSound.body), { content: 'Flashbang' });
 
     assert.equal(testRequest.method, 'POST');
     assert.equal(testRequest.url, '/global?token=global-secret');
-    assert.deepEqual(JSON.parse(testRequest.body), testSignal, 'Test sends the full test payload');
+    assert.deepEqual(JSON.parse(testRequest.body), testSignal, 'Test sends the full test payload by default');
 
     assert.equal(override.method, 'POST');
     assert.equal(override.url, '/override?token=override-secret&key=1');
-    assert.deepEqual(JSON.parse(override.body), realSignal, 'an empty template uses the full payload');
-
-    const explicitLogs = await captureLogs(async () => {
-      assert.equal(
-        await onSignal(realSignal, {
-          choice: { url: '', body: '{"title":"{{name}}","tags":{{tags}},"volume":{{volume}}}' },
-        }),
-        true,
-      );
-    });
-    assert.equal(server.requests.length, 4);
-    assert.deepEqual(JSON.parse(server.requests[3].body), {
-      title: 'Flashbang',
-      tags: ['meme'],
+    assert.deepEqual(JSON.parse(override.body), {
+      name: 'Flashbang',
       volume: 0.8,
-    });
+      timestamp: 1766172000000,
+    }, 'Simple sends only the three fields, not tags or source');
+    assert.deepEqual(Object.keys(JSON.parse(override.body)), ['name', 'volume', 'timestamp']);
 
-    const allLines = [...logs, ...explicitLogs.logs];
-    assert.equal(allLines.length, 4);
-    for (const line of allLines) {
+    assert.equal(legacy.url, '/global?token=global-secret');
+    assert.deepEqual(JSON.parse(legacy.body), realSignal, 'old 0.1.0 body choices fall back to Standard payload');
+
+    assert.deepEqual(JSON.parse(globalTest.body), { content: 'Test' }, 'the global template applies to Test');
+    assert.deepEqual(JSON.parse(globalFallback.body), { content: 'Flashbang' });
+    assert.equal(globalFallback.headers['content-type'], 'application/json');
+
+    assert.equal(logs.length, 6);
+    for (const line of logs) {
       assert.match(line, /^\[sidetone-webhook\] POST http:\/\/127\.0\.0\.1:\d+ -> 200$/);
       assert.equal(line.includes('/global'), false, 'the log hides the request path');
       assert.equal(line.includes('/override'), false, 'the log hides the override path');
     }
-    const allLogs = allLines.join('\n');
+    const allLogs = logs.join('\n');
     for (const secret of ['global-secret', 'override-secret', 'header-secret', 'token=', 'hook?']) {
       assert.equal(allLogs.includes(secret), false, `the log does not contain ${secret}`);
     }
@@ -147,13 +155,13 @@ test('onSignal sends real choices and test signals and keeps secrets out of the 
   }
 });
 
-test('onSignal reports missing URLs, invalid templates and HTTP failures without crashing or retrying', async () => {
+test('onSignal reports missing URLs, unknown templates and HTTP failures without crashing or retrying', async () => {
   const server = await startServer((request) =>
     request.url.startsWith('/fail') ? { status: 500, body: '{"error":"boom"}' } : { status: 200 },
   );
   try {
     onEnable({ settings: { url: '', method: 'POST', headerName: '', headerValue: '' } });
-    await assert.rejects(onSignal(realSignal, { choice: { url: '', body: '' } }), /Webhook URL is missing/);
+    await assert.rejects(onSignal(realSignal, { choice: { url: '', template: 'Standard payload' } }), /Webhook URL is missing/);
     await assert.rejects(onSignal(testSignal, { choice: null }), /Webhook URL is missing/);
 
     onEnable({
@@ -165,19 +173,15 @@ test('onSignal reports missing URLs, invalid templates and HTTP failures without
       },
     });
     await assert.rejects(
-      onSignal(realSignal, { choice: { url: '', body: '{not json' } }),
+      onSignal(realSignal, { choice: { url: '', template: 'Custom' } }),
       (err) => {
-        assert.match(err.message, /JSON body template is not valid JSON/);
+        assert.match(err.message, /Unknown webhook template "Custom"\. Choose one of: Standard payload, Discord, Simple\./);
         assert.equal(err.message.includes('query-secret'), false);
         assert.equal(err.message.includes('hidden-key'), false);
         return true;
       },
     );
-    await assert.rejects(
-      onSignal(realSignal, { choice: { url: '', body: '{"x":"{{nope}}"}' } }),
-      /unknown placeholder \{\{nope\}\}/,
-    );
-    assert.equal(server.requests.length, 0, 'broken requests never reach the network');
+    assert.equal(server.requests.length, 0, 'a broken template never reaches the network');
 
     onEnable({
       settings: {
@@ -185,9 +189,10 @@ test('onSignal reports missing URLs, invalid templates and HTTP failures without
         method: 'POST',
         headerName: 'Authorization',
         headerValue: 'Bearer super-secret',
+        template: 'Discord',
       },
     });
-    await assert.rejects(onSignal(realSignal, { choice: { url: '', body: '' } }), (err) => {
+    await assert.rejects(onSignal(realSignal, { choice: { url: '', template: '' } }), (err) => {
       assert.match(err.message, /returned HTTP 500/);
       assert.equal(err.message.includes('query-secret'), false);
       assert.equal(err.message.includes('super-secret'), false);
@@ -195,6 +200,7 @@ test('onSignal reports missing URLs, invalid templates and HTTP failures without
     });
     assert.equal(server.requests.length, 1, 'a failed request is sent once, without retries');
     assert.equal(server.requests[0].headers.authorization, 'Bearer super-secret');
+    assert.deepEqual(JSON.parse(server.requests[0].body), { content: 'Flashbang' });
   } finally {
     onDisable();
     await server.close();
@@ -211,16 +217,24 @@ test('only the fixed Test signal bypasses the per-sound choice', async () => {
     assert.equal(await onSignal({ ...testSignal, name: 'Other' }, { choice: null }), false);
     assert.equal(server.requests.length, 0);
 
-    assert.equal(await onSignal(testSignal, { choice: null }), true);
-    assert.equal(server.requests.length, 1);
-    assert.deepEqual(JSON.parse(server.requests[0].body), testSignal);
+    const { logs } = await captureLogs(async () => {
+      assert.equal(await onSignal(testSignal, { choice: null }), true);
+      assert.equal(server.requests.length, 1);
+      assert.deepEqual(JSON.parse(server.requests[0].body), testSignal);
 
-    assert.equal(await onSignal(lookalike, { choice: { url: '', body: '{"name":"{{name}}"}' } }), true);
-    assert.equal(server.requests.length, 2);
-    assert.deepEqual(JSON.parse(server.requests[1].body), { name: 'Real clip' });
-    assert.equal(await onSignal({ ...testSignal, source: 'deck' }, { choice: { url: '', body: '' } }), true);
-    assert.equal(server.requests.length, 3);
-    assert.deepEqual(JSON.parse(server.requests[2].body), { ...testSignal, source: 'deck' });
+      assert.equal(await onSignal(lookalike, { choice: { url: '', template: 'Discord' } }), true);
+      assert.equal(server.requests.length, 2);
+      assert.deepEqual(JSON.parse(server.requests[1].body), { content: 'Real clip' });
+
+      assert.equal(await onSignal({ ...testSignal, source: 'deck' }, { choice: { url: '', template: 'Simple' } }), true);
+      assert.equal(server.requests.length, 3);
+      assert.deepEqual(JSON.parse(server.requests[2].body), {
+        name: 'Test',
+        volume: 0.8,
+        timestamp: testSignal.timestamp,
+      });
+    });
+    assert.equal(logs.length, 3);
   } finally {
     onDisable();
     await server.close();
@@ -229,9 +243,11 @@ test('only the fixed Test signal bypasses the per-sound choice', async () => {
 
 test('the manifest and repository files match the webhook extension contract', () => {
   const manifest = JSON.parse(fs.readFileSync(new URL('../sidetone-extension.json', import.meta.url), 'utf8'));
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(manifest.id, 'sidetone-webhook');
   assert.equal(manifest.name, 'Webhook');
-  assert.equal(manifest.version, '0.1.0');
+  assert.equal(manifest.version, '0.2.0');
+  assert.equal(pkg.version, '0.2.0');
   assert.equal(manifest.entry, 'main.mjs');
   assert.equal(manifest.icon, 'icon.png');
   assert.deepEqual(manifest.permissions, [
@@ -239,9 +255,26 @@ test('the manifest and repository files match the webhook extension contract', (
   ]);
   assert.deepEqual(manifest.triggers, ['sound.play']);
   assert.equal(manifest.sounds, 'any');
-  assert.deepEqual(Object.keys(manifest.settings.properties), ['url', 'method', 'headerName', 'headerValue']);
+  assert.deepEqual(Object.keys(manifest.settings.properties), ['url', 'method', 'template', 'headerName', 'headerValue']);
   assert.deepEqual(manifest.settings.properties.method.enum, ['POST', 'GET']);
-  assert.deepEqual(Object.keys(manifest.soundSettings.properties), ['url', 'body']);
+  const globalTemplate = manifest.settings.properties.template;
+  assert.deepEqual(globalTemplate.enum, TEMPLATE_NAMES);
+  assert.deepEqual(globalTemplate.enumLabels, TEMPLATE_LABELS);
+  assert.deepEqual(globalTemplate.enumDescriptions, TEMPLATE_DESCRIPTIONS);
+  assert.equal(globalTemplate.enumLabels.length, globalTemplate.enum.length);
+  assert.equal(globalTemplate.enumDescriptions.length, globalTemplate.enum.length);
+  assert.equal(globalTemplate.default, DEFAULT_TEMPLATE_NAME);
+  assert.match(globalTemplate.description, /per-sound choice overrides/);
+  assert.deepEqual(Object.keys(manifest.soundSettings.properties), ['url', 'template']);
+  const soundTemplate = manifest.soundSettings.properties.template;
+  assert.deepEqual(soundTemplate.enum, TEMPLATE_NAMES);
+  assert.deepEqual(soundTemplate.enumLabels, TEMPLATE_LABELS);
+  assert.deepEqual(soundTemplate.enumDescriptions, TEMPLATE_DESCRIPTIONS);
+  assert.equal(soundTemplate.enumLabels.length, soundTemplate.enum.length);
+  assert.equal(soundTemplate.enumDescriptions.length, soundTemplate.enum.length);
+  assert.equal(soundTemplate.default, DEFAULT_TEMPLATE_NAME);
+  assert.match(soundTemplate.description, /Overrides the global Template setting/);
+  assert.equal('body' in manifest.soundSettings.properties, false, 'the free JSON body field is gone');
   assert.equal(manifest.settings.additionalProperties, false);
   assert.equal(manifest.soundSettings.additionalProperties, false);
 
