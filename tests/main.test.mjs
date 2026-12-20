@@ -290,8 +290,8 @@ test('the manifest and repository files match the webhook extension contract', (
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(manifest.id, 'sidetone-webhook');
   assert.equal(manifest.name, 'Webhook');
-  assert.equal(manifest.version, '0.2.0');
-  assert.equal(pkg.version, '0.2.0');
+  assert.equal(manifest.version, '0.2.1');
+  assert.equal(pkg.version, '0.2.1');
   assert.equal(manifest.entry, 'main.mjs');
   assert.equal(manifest.icon, 'icon.png');
   assert.deepEqual(manifest.permissions, [

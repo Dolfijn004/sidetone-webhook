@@ -1,7 +1,7 @@
 {
   "id": "sidetone-webhook",
   "name": "Webhook",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Sends an HTTP request when a sound plays.",
   "icon": "icon.png",
   "entry": "main.mjs",

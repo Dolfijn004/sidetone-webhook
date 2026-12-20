@@ -2,18 +2,18 @@
 
 A Sidetone extension that sends one HTTP request when a sound plays. It uses
 the normal Sidetone extension features: global settings, per-sound choices
-with `soundSettings`, `sounds`, and `onSignal(signal, { choice })`.
+with `soundSettings`, `sounds`, and `onSignal(signal, { choice, test })`.
 
 - Extension id: `sidetone-webhook`
-- Version: `0.2.0`
+- Version: `0.2.1`
 - Permission: `network` ("Send sound events to your own webhook URL")
 - Trigger: `sound.play`
 - License: MIT
 
 ## Install
 
-1. Make a release of this repository with tag `v0.2.0` and asset
-   `sidetone-webhook-0.2.0.zip` plus its `.sha256` file. The zip root contains
+1. Make a release of this repository with tag `v0.2.1` and asset
+   `sidetone-webhook-0.2.1.zip` plus its `.sha256` file. The zip root contains
    `sidetone-extension.json`, `icon.png`, `main.mjs`, `lib/request.mjs` and
    `lib/templates.mjs`.
 2. Add the release to the Sidetone extension index.
