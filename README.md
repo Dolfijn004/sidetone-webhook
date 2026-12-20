@@ -13,8 +13,11 @@ with `soundSettings`, `sounds`, declared secrets, and
 
 ## Install
 
-1. Make a release of this repository with tag `v0.3.0` and asset
-   `sidetone-webhook-0.3.0.zip` plus its `.sha256` file. The zip root contains
+1. Run `node scripts/build-release.mjs` and make a release of this repository
+   with tag `v0.3.0` and the generated asset `dist/sidetone-webhook-0.3.0.zip`
+   plus `dist/sidetone-webhook-0.3.0.zip.sha256`. The script fixes entry order,
+   timestamps, compression and file modes, so the same sources always give the
+   same SHA-256 as the Sidetone index entry. The zip root contains
    `sidetone-extension.json`, `icon.png`, `main.mjs`, `lib/request.mjs` and
    `lib/templates.mjs`.
 2. Add the release to the Sidetone extension index.
@@ -297,9 +300,11 @@ template as described in [Adding a template](#adding-a-template).
 - A successful `onSignal` returns `{ result: 'sent, <status>' }`, for example
   `{ result: 'sent, 200' }`. The Sidetone host stores this as the `Last activity`
   detail, so the details page shows `Last activity: 17:05, sent, 200`. A skipped
-  signal (no choice, or a skipped preview) returns `false` and sends nothing. A
-  failed request throws, so the host records the failure code in `Last activity`
-  and in `Last error`, with the clear message.
+  signal (no choice, or a skipped preview) returns `false` and sends nothing;
+  the host treats `false` as ignored and leaves the last recorded activity
+  unchanged, so a preview does not erase the last `sent, 200`. A failed request
+  throws, so the host records the failure code in `Last activity` and in
+  `Last error`, with the clear message.
 - When the host passes `context.log`, log lines go there so the details page's
   **Show log** button shows them; otherwise they go to `console.log`. A success
   log line looks like `[sidetone-webhook] POST https://host -> 200`.
@@ -320,6 +325,9 @@ There are no runtime dependencies. Run the unit tests with:
 ```bash
 npm test
 ```
+
+Run the release build with `node scripts/build-release.mjs` (or `npm run build`);
+it writes `dist/sidetone-webhook-<version>.zip` and its `.sha256` file.
 
 Tests cover the template list and payloads, request building (URL, method,
 headers, templates, old choices, errors), timeouts and no-retry behavior,
