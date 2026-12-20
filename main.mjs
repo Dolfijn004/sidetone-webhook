@@ -14,13 +14,39 @@ const { WEBHOOK_TIMEOUT_MS, buildWebhookRequest, normalizeSettings, sendWebhookR
 );
 
 let settings = normalizeSettings({});
+let headerValue = '';
+let log = (line) => console.log(line);
 
-export function onEnable(context) {
+function text(value) {
+  return typeof value === 'string' ? value : '';
+}
+
+async function readHeaderValue(context) {
+  const raw = context && typeof context === 'object' ? context : {};
+  if (raw.secrets && typeof raw.secrets.get === 'function') {
+    try {
+      const value = await raw.secrets.get('header.value');
+      return typeof value === 'string' ? value.trim() : '';
+    } catch {
+      return '';
+    }
+  }
+  // Fallback for a host without context.secrets (0.2.x). Current hosts keep
+  // the value in the encrypted secret store, never in the plain settings.
+  const legacy = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
+  return text(legacy.headerValue).trim();
+}
+
+export async function onEnable(context = {}) {
   settings = normalizeSettings(context && context.settings);
+  headerValue = await readHeaderValue(context);
+  log = context && typeof context.log === 'function' ? (line) => context.log(line) : (line) => console.log(line);
 }
 
 export function onDisable() {
   settings = normalizeSettings({});
+  headerValue = '';
+  log = (line) => console.log(line);
 }
 
 function isTestSignal(signal, rawChoice, testFlag) {
@@ -44,13 +70,17 @@ export async function onSignal(signal, context = {}) {
   const testFlag = context && typeof context === 'object' ? context.test === true : false;
   const choice =
     rawChoice && typeof rawChoice === 'object' && !Array.isArray(rawChoice) ? rawChoice : null;
-  if (!isTestSignal(signal, rawChoice, testFlag) && !choice) return false;
-  const request = buildWebhookRequest({ signal, settings, choice });
-  await sendWebhookRequest(request, {
+  const test = isTestSignal(signal, rawChoice, testFlag);
+  if (!test && !choice) return false;
+  // Editor previews and the headphone preview button are skipped by default.
+  // The Test button always goes through, even if its source looks like preview.
+  if (!test && settings.onlyRealSounds && signal.source === 'preview') return false;
+  const request = buildWebhookRequest({ signal, settings, choice, headerValue });
+  const result = await sendWebhookRequest(request, {
     timeoutMs: WEBHOOK_TIMEOUT_MS,
-    log: (line) => console.log(line),
+    log,
   });
-  return true;
+  return { result: `sent, ${result.status}` };
 }
 
 export default { onEnable, onDisable, onSignal };

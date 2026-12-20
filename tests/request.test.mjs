@@ -22,23 +22,30 @@ const settings = {
   url: 'https://example.test/hook?token=global-secret',
   method: 'POST',
   template: 'Standard payload',
-  headerName: 'Authorization',
-  headerValue: 'Bearer header-secret',
 };
 
 test('buildWebhookRequest makes a POST with the Standard payload and headers by default', () => {
   const request = buildWebhookRequest({ signal, settings, choice: { url: '', template: '' } });
   assert.equal(request.url, 'https://example.test/hook?token=global-secret');
   assert.equal(request.method, 'POST');
-  assert.deepEqual(request.headers, {
+  assert.deepEqual(request.headers, { 'content-type': 'application/json' });
+  assert.deepEqual(JSON.parse(request.body), signal);
+
+  const withHeader = buildWebhookRequest({
+    signal,
+    settings: { ...settings, headerName: 'Authorization', headerValue: 'plain-ignored' },
+    choice: { url: '', template: '' },
+    headerValue: '  Bearer header-secret  ',
+  });
+  assert.deepEqual(withHeader.headers, {
     'content-type': 'application/json',
     authorization: 'Bearer header-secret',
   });
-  assert.deepEqual(JSON.parse(request.body), signal);
+  assert.equal(withHeader.body.includes('plain-ignored'), false, 'the plain settings value is never used');
 
   const withoutHeader = buildWebhookRequest({
     signal,
-    settings: { ...settings, template: '', headerName: '', headerValue: '' },
+    settings: { ...settings, template: '', headerName: '' },
     choice: null,
   });
   assert.deepEqual(withoutHeader.headers, { 'content-type': 'application/json' });
@@ -61,6 +68,14 @@ test('buildWebhookRequest sends the chosen template body for per-sound choices a
   const simple = buildWebhookRequest({ signal, settings, choice: { url: '', template: 'Simple' } });
   assert.deepEqual(JSON.parse(simple.body), { name: 'Flashbang', volume: 0.8, timestamp: 1766172000000 });
   assert.deepEqual(Object.keys(JSON.parse(simple.body)), ['name', 'volume', 'timestamp']);
+
+  const embed = buildWebhookRequest({ signal, settings, choice: { url: '', template: 'Discord embed' } });
+  assert.deepEqual(JSON.parse(embed.body), { embeds: [{ description: 'Flashbang', color: 5793266 }] });
+
+  for (const name of ['Telegram', 'Slack']) {
+    const textBody = buildWebhookRequest({ signal, settings, choice: { url: '', template: name } });
+    assert.deepEqual(JSON.parse(textBody.body), { text: 'Flashbang' }, name);
+  }
 
   const globalDiscord = buildWebhookRequest({
     signal,
@@ -95,8 +110,9 @@ test('buildWebhookRequest sends the chosen template body for per-sound choices a
 test('buildWebhookRequest supports GET, per-sound URL overrides and custom content type', () => {
   const getRequest = buildWebhookRequest({
     signal,
-    settings: { url: 'http://127.0.0.1:8123/api/webhook/sound', method: 'GET', headerName: 'X-Key', headerValue: 'abc' },
+    settings: { url: 'http://127.0.0.1:8123/api/webhook/sound', method: 'GET', headerName: 'X-Key' },
     choice: { url: '', template: 'Discord' },
+    headerValue: 'abc',
   });
   assert.equal(getRequest.method, 'GET');
   assert.equal(getRequest.body, undefined);
@@ -120,27 +136,32 @@ test('buildWebhookRequest supports GET, per-sound URL overrides and custom conte
 
   const customType = buildWebhookRequest({
     signal,
-    settings: { ...settings, headerName: 'Content-Type', headerValue: 'application/vnd.sound+json' },
+    settings: { ...settings, headerName: 'Content-Type' },
     choice: null,
+    headerValue: 'application/vnd.sound+json',
   });
   assert.deepEqual(customType.headers, { 'content-type': 'application/vnd.sound+json' });
 
   assert.equal(WEBHOOK_TIMEOUT_MS, 5000);
-  assert.deepEqual(normalizeSettings({ url: '  https://x.test  ', method: 'PUT', headerName: ' A ', headerValue: ' B ' }), {
+  const normalized = normalizeSettings({ url: '  https://x.test  ', method: 'PUT', headerName: ' A ', headerValue: ' B ' });
+  assert.deepEqual(normalized, {
     url: 'https://x.test',
     method: 'POST',
     template: 'Standard payload',
+    onlyRealSounds: true,
     headerName: 'A',
-    headerValue: 'B',
   });
+  assert.equal('headerValue' in normalized, false, 'the header value is never part of the plain settings');
+  assert.equal(normalizeSettings({ onlyRealSounds: false }).onlyRealSounds, false);
+  assert.equal(normalizeSettings({ onlyRealSounds: 'no' }).onlyRealSounds, true, 'only boolean false turns it off');
   assert.deepEqual(
     normalizeSettings({ url: 'https://x.test', method: 'GET', template: ' Discord ' }),
     {
       url: 'https://x.test',
       method: 'GET',
       template: 'Discord',
+      onlyRealSounds: true,
       headerName: '',
-      headerValue: '',
     },
   );
   assert.equal(normalizeSettings({ template: 'Not a template' }).template, 'Standard payload');
@@ -149,7 +170,7 @@ test('buildWebhookRequest supports GET, per-sound URL overrides and custom conte
 test('buildWebhookRequest reports clear URL, header and template errors', () => {
   const base = { signal, choice: null };
   assert.throws(
-    () => buildWebhookRequest({ ...base, settings: { url: '', method: 'POST', headerName: '', headerValue: '' } }),
+    () => buildWebhookRequest({ ...base, settings: { url: '', method: 'POST', headerName: '' } }),
     /Webhook URL is missing/,
   );
   assert.throws(
@@ -161,25 +182,25 @@ test('buildWebhookRequest reports clear URL, header and template errors', () => 
     /Webhook URL must start with http:\/\/ or https:\/\//,
   );
   assert.throws(
-    () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: 'X-Key', headerValue: '' } }),
+    () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: 'X-Key' } }),
     /Set both the extra header name and the extra header value/,
   );
   assert.throws(
-    () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: '', headerValue: 'value' } }),
+    () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: '' }, headerValue: 'value' }),
     /Set both the extra header name and the extra header value/,
   );
   assert.throws(
-    () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: 'Bad Name', headerValue: 'x' } }),
+    () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: 'Bad Name' }, headerValue: 'x' }),
     /extra header name or value is not valid/,
   );
   assert.throws(
-    () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: 'X-Key', headerValue: 'bad\nvalue' } }),
+    () => buildWebhookRequest({ ...base, settings: { ...settings, headerName: 'X-Key' }, headerValue: 'bad\nvalue' }),
     /extra header name or value is not valid/,
   );
 
   assert.throws(
     () => buildWebhookRequest({ signal, settings, choice: { url: '', template: 'Custom' } }),
-    /Unknown webhook template "Custom"\. Choose one of: Standard payload, Discord, Simple\./,
+    /Unknown webhook template "Custom"\. Choose one of: Standard payload, Discord, Discord embed, Simple, Telegram, Slack\./,
   );
   assert.throws(
     () =>
@@ -297,8 +318,9 @@ test('sendWebhookRequest rejects HTTP errors and network errors once without lea
 test('sendWebhookRequest refuses redirects instead of forwarding headers and body', async () => {
   const request = buildWebhookRequest({
     signal,
-    settings: { ...settings, headerName: 'X-Webhook-Token', headerValue: 'redirect-secret' },
+    settings: { ...settings, headerName: 'X-Webhook-Token' },
     choice: null,
+    headerValue: 'redirect-secret',
   });
   const calls = [];
   const redirectFetch = async (url, init) => {

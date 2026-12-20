@@ -23,16 +23,29 @@ const signal = {
 
 test('the template list has unique names, clear labels, body examples and a payload builder for every template', () => {
   assert.equal(DEFAULT_TEMPLATE_NAME, 'Standard payload');
-  assert.deepEqual(TEMPLATE_NAMES, ['Standard payload', 'Discord', 'Simple']);
+  assert.deepEqual(TEMPLATE_NAMES, [
+    'Standard payload',
+    'Discord',
+    'Discord embed',
+    'Simple',
+    'Telegram',
+    'Slack',
+  ]);
   assert.deepEqual(TEMPLATE_LABELS, [
     'Standard (name, tags, volume, time)',
     'Discord (message with sound name)',
+    'Discord embed (colored embed)',
     'Simple (name, volume, time)',
+    'Telegram (message text)',
+    'Slack (message text)',
   ]);
   assert.deepEqual(TEMPLATE_DESCRIPTIONS, [
     'Example body: {"type":"sound.play","soundId":"<id>","name":"<sound name>","tags":["<tag>"],"volume":0.8,"source":"deck","timestamp":1766172000000}',
     'Example body: {"content":"<sound name>"}',
+    'Example body: {"embeds":[{"description":"<sound name>","color":5793266}]}',
     'Example body: {"name":"<sound name>","volume":0.8,"timestamp":1766172000000}',
+    'Example body: {"text":"<sound name>"}',
+    'Example body: {"text":"<sound name>"}',
   ]);
   assert.equal(new Set(TEMPLATE_NAMES).size, TEMPLATE_NAMES.length);
   assert.equal(new Set(TEMPLATE_LABELS).size, TEMPLATE_LABELS.length);
@@ -79,10 +92,32 @@ test('Simple sends only name, volume and timestamp', () => {
   assert.equal(JSON.stringify(payload), '{"name":"Flashbang","volume":0.8,"timestamp":1766172000000}');
 });
 
+test('Discord embed sends a colored embed description with the sound name', () => {
+  const payload = buildTemplatePayload('Discord embed', signal);
+  assert.deepEqual(payload, { embeds: [{ description: 'Flashbang', color: 5793266 }] });
+  assert.equal(
+    JSON.stringify(payload),
+    '{"embeds":[{"description":"Flashbang","color":5793266}]}',
+  );
+  const tricky = { ...signal, name: 'Say "hi"\\now\nline' };
+  assert.equal(buildTemplatePayload('Discord embed', tricky).embeds[0].description, tricky.name);
+});
+
+test('Telegram and Slack send a text field with the sound name', () => {
+  for (const name of ['Telegram', 'Slack']) {
+    const payload = buildTemplatePayload(name, signal);
+    assert.deepEqual(payload, { text: 'Flashbang' }, name);
+    assert.deepEqual(Object.keys(payload), ['text'], name);
+    assert.equal(JSON.stringify(payload), '{"text":"Flashbang"}', name);
+    const tricky = { ...signal, name: 'Say "hi"\\now\nline' };
+    assert.equal(JSON.parse(JSON.stringify(buildTemplatePayload(name, tricky))).text, tricky.name, name);
+  }
+});
+
 test('unknown templates give a clear error', () => {
   assert.throws(
     () => buildTemplatePayload('Custom', signal),
-    /Unknown webhook template "Custom"\. Choose one of: Standard payload, Discord, Simple\./,
+    /Unknown webhook template "Custom"\. Choose one of: Standard payload, Discord, Discord embed, Simple, Telegram, Slack\./,
   );
   assert.throws(() => buildTemplatePayload('', signal), /Unknown webhook template ""/);
   assert.throws(() => buildTemplatePayload('discord', signal), /Unknown webhook template "discord"/);
