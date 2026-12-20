@@ -1,0 +1,70 @@
+{
+  "id": "sidetone-webhook",
+  "name": "Webhook",
+  "version": "0.1.0",
+  "description": "Sends an HTTP request when a sound plays.",
+  "icon": "icon.png",
+  "entry": "main.mjs",
+  "permissions": [
+    {
+      "name": "network",
+      "reason": "Send sound events to your own webhook URL"
+    }
+  ],
+  "triggers": ["sound.play"],
+  "sounds": "any",
+  "settings": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "title": "Webhook URL",
+        "description": "The URL that receives sound events. Leave it empty to see an error when a sound plays or you press Test.",
+        "default": "",
+        "maxLength": 2000
+      },
+      "method": {
+        "type": "string",
+        "title": "Method",
+        "description": "POST sends a JSON body. GET sends the URL without a body.",
+        "enum": ["POST", "GET"],
+        "default": "POST"
+      },
+      "headerName": {
+        "type": "string",
+        "title": "Extra header name",
+        "description": "Optional. For example Authorization. Leave both header fields empty for no extra header.",
+        "default": "",
+        "maxLength": 100
+      },
+      "headerValue": {
+        "type": "string",
+        "title": "Extra header value",
+        "description": "Optional value for the extra header. It is never logged.",
+        "default": "",
+        "maxLength": 4000
+      }
+    },
+    "additionalProperties": false
+  },
+  "soundSettings": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "title": "URL override",
+        "description": "Send this sound to another URL. Leave empty to use the global URL.",
+        "default": "",
+        "maxLength": 2000
+      },
+      "body": {
+        "type": "string",
+        "title": "JSON body template",
+        "description": "Optional single-line JSON for POST. Use {{name}}, {{tags}}, {{volume}}, {{timestamp}} or {{choice.field}}. Leave empty for the full sound.play payload.",
+        "default": "",
+        "maxLength": 4000
+      }
+    },
+    "additionalProperties": false
+  }
+}
